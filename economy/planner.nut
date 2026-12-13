@@ -148,13 +148,21 @@ Planner <- {
 		queue_sorted = false;
 	}
 
+	/*
+	 * Put the queue in order: best value first, and of plans worth the same
+	 * the one that has waited longer. The order is worked out by an AIList,
+	 * which sorts at no cost; sorting the array with a compare function took
+	 * thousands of opcodes every time a build added its follow-up plans.
+	 */
 	function tidy() {
 		if (queue_sorted) return;
-		queue.sort(function(a, b) {
-			if (a.quote.value > b.quote.value) return -1;
-			if (a.quote.value < b.quote.value) return 1;
-			return 0;
-		});
+		local order = AIList();
+		/* On equal values a list sorted downwards gives the larger item first: hence the negative positions. */
+		foreach (position, plan in queue) order.AddItem(-position, plan.quote.value.tointeger());
+		order.Sort(AIList.SORT_BY_VALUE, false);
+		local sorted = [];
+		foreach (item, _ in order) sorted.append(queue[-item]);
+		queue = sorted;
 		queue_sorted = true;
 	}
 
