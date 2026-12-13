@@ -24,6 +24,8 @@
 Planner <- {
 	DISTANCES = null,
 	SUPPLIES = [10, 20, 30, 50, 80, 130, 210, 340, 550, 890, 1440, 2330],
+	DISTANCE_SPLITS = null, /* see splits() */
+	SUPPLY_SPLITS = null,
 	MIN_SUPPLY = 27,       /* below this a monthly amount is not worth a line */
 
 	surface = null,        /* generic quotes by mode, cargo, distance step, supply step */
@@ -41,24 +43,31 @@ Planner <- {
 			local n = DISTANCES.len();
 			DISTANCES.append(DISTANCES[n - 1] + DISTANCES[n - 2]);
 		}
+		DISTANCE_SPLITS = splits(DISTANCES);
+		SUPPLY_SPLITS = splits(SUPPLIES);
 		surface = {};
 		bands = {};
 		queue = [];
 		seen_pairs = {};
 	}
 
-	/* Index of the sample nearest to a value. */
-	function nearest(samples, value) {
-		local best = 0;
-		local gap = abs(samples[0] - value);
-		for (local i = 1; i < samples.len(); i++) {
-			local d = abs(samples[i] - value);
-			if (d < gap) {
-				gap = d;
-				best = i;
-			}
-		}
-		return best;
+	/*
+	 * For ascending samples: the sums of neighbours. A value is nearer to the
+	 * upper of two neighbours exactly when twice the value is above their sum.
+	 */
+	function splits(samples) {
+		local out = [];
+		for (local i = 1; i < samples.len(); i++) out.append(samples[i - 1] + samples[i]);
+		return out;
+	}
+
+	/* Index of the sample nearest to a value (the lower one when two are as near), given the samples' splits(). */
+	function nearest(sums, value) {
+		local twice = 2 * value;
+		local count = sums.len();
+		local i = 0;
+		while (i < count && twice > sums[i]) i++;
+		return i;
 	}
 
 	/* Forget priced designs when money, the goal or the engines changed. */
@@ -92,7 +101,7 @@ Planner <- {
 	function appraise(mode, cargo, from_tile, to_tile, supply, two_way, context = null) {
 		local distance = AIMap.DistanceManhattan(from_tile, to_tile);
 		if (distance < 12 || supply < 1) return null;
-		local base = generic(mode, cargo, nearest(DISTANCES, distance), nearest(SUPPLIES, supply), two_way);
+		local base = generic(mode, cargo, nearest(DISTANCE_SPLITS, distance), nearest(SUPPLY_SPLITS, supply), two_way);
 		if (base == null) return null;
 		local q = clone base;
 		q.distance = distance;
@@ -205,7 +214,7 @@ Planner <- {
 			}
 			if (found.len() == 0) continue;
 			local standard = Econ.goal == Econ.GOAL_CAPITAL ? top_supply : 890;
-			local s_step = nearest(SUPPLIES, standard);
+			local s_step = nearest(SUPPLY_SPLITS, standard);
 			local rows = [];
 			local best = 0;
 			foreach (mode in Modes.list) {
@@ -253,7 +262,7 @@ Planner <- {
 			if (partner.key == origin.key) continue;
 			local distance = AIMap.DistanceManhattan(origin_tile, partner.tile());
 			if (distance < 15) continue;
-			local step = nearest(DISTANCES, distance);
+			local step = nearest(DISTANCE_SPLITS, distance);
 			if (!(step in by_step)) by_step[step] <- [];
 			by_step[step].append(partner);
 		}
