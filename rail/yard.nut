@@ -521,10 +521,10 @@ Yards <- {
 	 * leave a pocket only by bridge, and mostly not at all.
 	 */
 	function openFront(yard, enough) {
-		local own = {};
-		foreach (tile in yard.ownTiles()) own[tile] <- true;
-		local row = yard.portRow();
+		/* The yard's own tiles count as seen from the start: one lookup a neighbour instead of two. */
 		local seen = {};
+		foreach (tile in yard.ownTiles()) seen[tile] <- true;
+		local row = yard.portRow();
 		local edge = [];
 		for (local across = 0; across < (yard.platforms > 1 ? 2 : 1); across++) {
 			local tile = yard.at(across, row);
@@ -532,15 +532,21 @@ Yards <- {
 			edge.append(tile);
 		}
 		local count = 0;
-		while (edge.len() > 0 && count < enough) {
+		local step = Grid.step;
+		local held = Land.held;
+		local tile_api = AITile;
+		local road = AITile.TRANSPORT_ROAD;
+		while (edge.len() > 0) {
 			local next_edge = [];
 			foreach (tile in edge) {
-				foreach (offset in Grid.step) {
+				foreach (offset in step) {
 					local near = tile + offset;
-					if ((near in seen) || (near in own)) continue;
+					if (near in seen) continue;
 					seen[near] <- true;
-					if (!Land.free(near) || AITile.HasTransportType(near, AITile.TRANSPORT_ROAD)) continue;
-					count++;
+					/* Land.free(), in place */
+					if (!tile_api.IsBuildable(near) || (near in held) || tile_api.HasTransportType(near, road)) continue;
+					/* Enough is enough: the rest of the ring changes nothing. */
+					if (++count >= enough) return true;
 					next_edge.append(near);
 				}
 			}
