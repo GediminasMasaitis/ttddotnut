@@ -130,6 +130,37 @@ class Yard {
 		return list;
 	}
 
+	/*
+	 * The pieces of the throat joined into runs one command lays: a piece and
+	 * the next one straight on from it on the tile behind go down together.
+	 * Each run is [neighbour, first tile, tile after the last].
+	 */
+	function pieceRuns() {
+		local runs = [];
+		local list = pieces();
+		local used = array(list.len(), false);
+		foreach (index, piece in list) {
+			if (used[index]) continue;
+			used[index] = true;
+			local run = [piece[0], piece[1], piece[2]];
+			local stride = piece[2] - piece[1];
+			if (piece[1] - piece[0] == stride) {
+				local grown = true;
+				while (grown) {
+					grown = false;
+					foreach (later, other in list) {
+						if (used[later] || other[0] != run[2] - stride || other[1] != run[2] || other[2] != run[2] + stride) continue;
+						used[later] = true;
+						run[2] = other[2];
+						grown = true;
+					}
+				}
+			}
+			runs.append(run);
+		}
+		return runs;
+	}
+
 	/* Tiles the yard stands on (not the ports). */
 	function ownTiles() {
 		local list = [];
@@ -199,9 +230,10 @@ class Yard {
 		}
 		if (join == -1) journal.tile(at(0, 0));
 
-		foreach (piece in pieces()) {
-			if (!Act.build(function():(piece) { return AIRail.BuildRail(piece[0], piece[1], piece[2]); })) return false;
-			journal.rail(piece[0], piece[1], piece[2]);
+		/* Noted piece by piece before anything is laid, so a run that stops half-way is still taken up whole. */
+		foreach (piece in pieces()) journal.rail(piece[0], piece[1], piece[2]);
+		foreach (run in pieceRuns()) {
+			if (!Act.build(function():(run) { return AIRail.BuildRail(run[0], run[1], run[2]); })) return false;
 		}
 		if (with_depot) {
 			local site = depotSite();
