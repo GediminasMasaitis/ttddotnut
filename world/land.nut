@@ -151,18 +151,22 @@ Land <- {
 	function seaRun(a, b) {
 		local key = a + ":" + b;
 		if (key in sea_runs) return sea_runs[key];
-		local x = Grid.xOf(a);
-		local y = Grid.yOf(a);
-		local bx = Grid.xOf(b);
-		local by = Grid.yOf(b);
+		/* The walk is done on the tile index: what is left along each axis, and the index change of a step. */
+		local w = Grid.width;
+		local left_x = b % w - a % w;
+		local left_y = b / w - a / w;
+		local step_x = 1;
+		local step_y = w;
+		if (left_x < 0) { left_x = -left_x; step_x = -1; }
+		if (left_y < 0) { left_y = -left_y; step_y = -w; }
+		local tile = a;
 		local run = 0;
 		local worst = 0;
-		while (x != bx || y != by) {
-			if (abs(bx - x) >= abs(by - y)) x += (bx > x) ? 1 : -1;
-			else y += (by > y) ? 1 : -1;
-			if (AITile.IsSeaTile(Grid.at(x, y))) {
-				run++;
-				if (run > worst) worst = run;
+		while (left_x | left_y) {
+			if (left_x >= left_y) { tile += step_x; left_x--; }
+			else { tile += step_y; left_y--; }
+			if (AITile.IsSeaTile(tile)) {
+				if (++run > worst) worst = run;
 			} else {
 				run = 0;
 			}
