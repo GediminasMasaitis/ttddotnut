@@ -722,8 +722,11 @@ class TrackSearch {
 		 * Second only to run() in what it costs: most scans meet something to
 		 * cross and then go on to the longest bridge without finding a landing.
 		 * So this loop, too, keeps what it needs in locals and looks tiles up
-		 * in place.
+		 * in place, and it ends where the game would refuse every longer bridge.
 		 */
+		/* The game puts no bridge head on a tile that rises towards the bridge. */
+		local incline = (facts >> 4) & 7;
+		if (incline == heading + 1) return;
 		local offset = Grid.step[heading];
 		local info = this.info;
 		local barred = this.barred != null ? this.barred : {};
@@ -737,6 +740,8 @@ class TrackSearch {
 		local low = level - 1;      /* a landing lies between these levels... */
 		local high = level + 1;
 		local deep = level - 2;     /* ...and ground this low is worth crossing */
+		/* No bridge passes over ground higher than its head's base: the top of the start tile, or its foot where it falls away under the bridge. */
+		local deck = incline == ((heading + 2) & 3) + 1 ? low : level;
 		local obstacles = 0;
 		local served = 0;
 		local offered = 0;
@@ -746,7 +751,9 @@ class TrackSearch {
 			if (below in barred) return;
 			local under = (below in info) ? info[below] : classify(below);
 			if (under & off_map) return;
-			if ((under & kind_bits) > too_steep || (under >> level_shift) <= deep) obstacles++;
+			local under_level = under >> level_shift;
+			if (under_level > deck) return;
+			if ((under & kind_bits) > too_steep || under_level <= deep) obstacles++;
 			if (!obstacles) {
 				if (n > no_scan) return;
 				continue;
