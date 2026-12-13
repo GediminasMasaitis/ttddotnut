@@ -169,10 +169,14 @@ Airports <- {
 	 */
 	function airportsAt(place) {
 		local out = [];
+		local nodes = Atlas.nodes;
+		local ending = Line.ENDING;
 		foreach (line in Lines.ofMode("air")) {
-			if (line.state >= Line.ENDING) continue;
-			if (line.src_key != null && Atlas.node(line.src_key).tile() == place) out.append(line.src_station);
-			if (line.dst_key != null && Atlas.node(line.dst_key).tile() == place) out.append(line.dst_station);
+			if (line.state >= ending) continue;
+			local key = line.src_key;
+			if (key != null && ((key in nodes) ? nodes[key] : Atlas.node(key)).tile() == place) out.append(line.src_station);
+			key = line.dst_key;
+			if (key != null && ((key in nodes) ? nodes[key] : Atlas.node(key)).tile() == place) out.append(line.dst_station);
 		}
 		return out;
 	}
