@@ -36,8 +36,6 @@ class RoadSearch {
 	queue = null;
 	cheapest = null;           /* tile -> lowest cost queued so far */
 	goal = -1;
-	goal_x = 0;
-	goal_y = 0;
 
 	constructor() {
 		barred = {};
@@ -47,8 +45,6 @@ class RoadSearch {
 	function run(start, goal_tile) {
 		local test = AITestMode();
 		goal = goal_tile;
-		goal_x = goal % Grid.width;
-		goal_y = goal / Grid.width;
 		tiles = [start];
 		parents = [-1];
 		costs = [0];
@@ -93,8 +89,7 @@ class RoadSearch {
 		tiles.append(tile);
 		parents.append(via);
 		costs.append(cost);
-		local left = abs(tile % Grid.width - goal_x) + abs(tile / Grid.width - goal_y);
-		queue.Insert(node, cost + pull * left);
+		queue.Insert(node, cost + pull * AIMap.DistanceManhattan(tile, goal));
 	}
 
 	function expand(node, tile, closed) {
@@ -111,9 +106,14 @@ class RoadSearch {
 			if (from != -1 && !leapt) return;
 		}
 
+		/* What does not change from one neighbour to the next is looked up once. */
+		local step = Grid.step;
+		local goal = this.goal;
+		local may_build = this.may_build;
+		local bend_matters = null;      /* see canLay(); found out for the first neighbour that needs new road */
 		for (local heading = 0; heading < 4; heading++) {
 			if (leapt && heading != came) continue;
-			local next = tile + Grid.step[heading];
+			local next = tile + step[heading];
 			if (next in closed) continue;
 			local cost;
 			if (AIRoad.AreRoadTilesConnected(tile, next)) {
@@ -121,7 +121,8 @@ class RoadSearch {
 				if (next != goal && AITile.IsStationTile(next)) cost += STATION;
 			} else {
 				if (!may_build) continue;
-				if (!canLay(tile, from, next, leapt)) {
+				if (bend_matters == null) bend_matters = from != -1 && !leapt && AITile.GetSlope(tile) != AITile.SLOPE_FLAT;
+				if (!canLay(tile, from, next, bend_matters)) {
 					if (heading == came && !leapt) leap(node, tile, heading, next, spent, closed);
 					continue;
 				}
@@ -144,12 +145,15 @@ class RoadSearch {
 		return far;
 	}
 
-	/* May a new piece of road join `tile` and `next`, given the path came from `from`? */
-	function canLay(tile, from, next, leapt) {
+	/*
+	 * May a new piece of road join `tile` and `next`, given the path came from
+	 * `from`? `bend_matters` tells that the path drove onto `tile` and `tile`
+	 * slopes: only then does the game have a say about the pieces meeting there.
+	 */
+	function canLay(tile, from, next, bend_matters) {
 		/* Never a new level crossing: trains and lorries do not mix. */
 		if (AIRail.IsRailTile(next)) return false;
-		if (from != -1 && !leapt && AITile.GetSlope(tile) != AITile.SLOPE_FLAT
-				&& AIRoad.CanBuildConnectedRoadPartsHere(tile, from, next) == 0) return false;
+		if (bend_matters && AIRoad.CanBuildConnectedRoadPartsHere(tile, from, next) == 0) return false;
 		if (AIRoad.BuildRoad(tile, next)) return true;
 		return AIError.GetLastError() == AIError.ERR_ALREADY_BUILT;
 	}
