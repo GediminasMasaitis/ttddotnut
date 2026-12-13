@@ -209,10 +209,18 @@ class RailLine extends Line {
 		}
 	}
 
-	function buyUnit(engine, load) {
+	/*
+	 * Buy a locomotive or a wagon in the depot. A wagon bought while `row`, a
+	 * loose row of its own type, stands there couples to that row at once and
+	 * has no number of its own afterwards: the row's number is handed back for it.
+	 */
+	function buyUnit(engine, load, row = -1) {
 		local home = depot;
-		local unit = Act.buy(function():(home, engine, load) {
-			return AIVehicle.BuildVehicleWithRefit(home, engine, load);
+		local unit = Act.buy(function():(home, engine, load, row) {
+			local units = row == -1 ? 0 : AIVehicle.GetNumWagons(row);
+			local built = AIVehicle.BuildVehicleWithRefit(home, engine, load);
+			if (row != -1 && !AIVehicle.IsValidVehicle(built) && AIVehicle.GetNumWagons(row) > units) return row;
+			return built;
 		}, AIEngine.GetPrice(engine) + Bank.priced(500));
 		if (unit != -1) TrainModel.train_spend += AIEngine.GetPrice(engine);
 		return unit;
@@ -243,26 +251,45 @@ class RailLine extends Line {
 			}
 		}
 		foreach (part in consist.parts) {
+			/*
+			 * The wagons of a part couple to each other in the depot as they are
+			 * bought, and the row joins the train with one command; moved over
+			 * one by one, every wagon cost a turn more.
+			 */
+			local row = -1;
+			local row_length = 0;
+			local train_length = AIVehicle.GetLength(train);
 			for (local i = 0; i < part.count; i++) {
-				local before = AIVehicle.GetLength(train);
-				local wagon = buyUnit(part.wagon, part.cargo);
+				local wagon = buyUnit(part.wagon, part.cargo, row);
 				if (wagon == -1) {
 					sellAll(loose);
 					return -1;
 				}
-				loose.append(wagon);
-				if (!AIVehicle.MoveWagon(wagon, 0, train, AIVehicle.GetNumWagons(train) - 1)) {
-					Stock.banPair(consist.engine, part.wagon);
-					sellAll(loose);
-					return -1;
+				if (row == -1) {
+					row = wagon;
+					loose.append(wagon);
+				} else if (wagon != row) {
+					/* It stayed on its own: couple it by hand. */
+					loose.append(wagon);
+					if (!AIVehicle.MoveWagon(wagon, 0, row, AIVehicle.GetNumWagons(row) - 1)) {
+						sellAll(loose);
+						return -1;
+					}
 				}
-				local grew = Stock.learnLength(part.wagon, AIVehicle.GetLength(train) - before);
-				if (AIVehicle.GetLength(train) > limit) {
+				local now = AIVehicle.GetLength(row);
+				local grew = Stock.learnLength(part.wagon, now - row_length);
+				row_length = now;
+				if (train_length + row_length > limit) {
 					/* Longer than the figures said: the design has to be made again. */
 					if (!grew) Stock.learnLength(part.wagon, Stock.length(part.wagon) + 1);
 					sellAll(loose);
 					return -1;
 				}
+			}
+			if (row != -1 && !AIVehicle.MoveWagonChain(row, 0, train, AIVehicle.GetNumWagons(train) - 1)) {
+				Stock.banPair(consist.engine, part.wagon);
+				sellAll(loose);
+				return -1;
 			}
 			Stock.learnCapacity(part.wagon, part.cargo, AIVehicle.GetCapacity(train, part.cargo) / Util.greater(1, part.count));
 		}
