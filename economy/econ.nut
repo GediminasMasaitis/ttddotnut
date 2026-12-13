@@ -47,6 +47,11 @@ Econ <- {
 	GOAL_PACE = 1,         /* money is plentiful: rank by income per day of building */
 	goal = 0,
 
+	/* The rating ladder of pileUp(): days a rung lasts (normal and slow), and the rating bonus on it. */
+	PILE_SPANS = [7.0, 8.0, 15.0, 22.0, 100000.0],
+	PILE_SLOW = [28.0, 32.0, 60.0, 88.0, 400000.0],
+	PILE_BOOSTS = [130, 95, 50, 25, 0],
+
 	/* Days to cover `tiles` at `speed` km/h. */
 	function travelDays(tiles, speed) {
 		if (speed < 1) speed = 1;
@@ -72,30 +77,28 @@ Econ <- {
 		return 170 + speedBonus(speed);
 	}
 
-	function stockBonus(units) {
-		if (units <= 100) return 40;
-		if (units <= 300) return 30;
-		if (units <= 600) return 10;
-		if (units <= 1000) return 0;
-		if (units <= 1500) return -35;
-		return -90;
-	}
-
 	/*
 	 * Cargo that piles up at a station left alone for `interval` days, starting
 	 * at `rating`. Returns [rating at the end, units waiting].
 	 */
 	function pileUp(monthly, rating, speed, interval, slow_ladder = false) {
-		local spans = [7, 8, 15, 22, 100000];
-		local boosts = [130, 95, 50, 25, 0];
+		local spans = slow_ladder ? PILE_SLOW : PILE_SPANS;
+		local boosts = PILE_BOOSTS;
 		local stock = 0.0;
 		local r = rating.tofloat();
 		local left = interval.tofloat();
 		local base = speedBonus(speed);
 		for (local i = 0; i < 5 && left > 0; i++) {
-			local span = (slow_ladder ? spans[i] * 4 : spans[i]).tofloat();
+			local span = spans[i];
 			if (span > left) span = left;
-			local target = base + boosts[i] + stockBonus(stock.tointeger());
+			/* The rating also moves with the cargo waiting: +40 up to 100 units, +30, +10, 0, -35, and -90 above 1500. */
+			local held = stock.tointeger();
+			local target = base + boosts[i];
+			if (held <= 100) target += 40;
+			else if (held <= 300) target += 30;
+			else if (held <= 600) target += 10;
+			else if (held > 1500) target -= 90;
+			else if (held > 1000) target -= 35;
 			local before = r;
 			local gap = target - r;
 			local reachable = span * 0.8;
