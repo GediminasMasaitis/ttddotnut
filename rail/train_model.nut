@@ -265,6 +265,23 @@ TrainModel <- {
 	/* ---- pricing one design ---- */
 
 	/*
+	 * What pricing needs that is the same for every design of one quote: the
+	 * train slots left, how much the size of a line counts, and, filled in as
+	 * rail types and track kinds come up, [track cost, upkeep, purse]. Read
+	 * once per quote, where price() used to ask for all of it again for each
+	 * of the dozen designs it is shown.
+	 */
+	function frameFor(shape) {
+		local wealth = Bank.yearNet() / 1500000.0;
+		if (wealth > 1) wealth = 1.0;
+		return {
+			slots = Rules.slotsLeft(AIVehicle.VT_RAIL) + (("own_trains" in shape) ? shape.own_trains : 0),
+			wealth = wealth,
+			costs = {}
+		};
+	}
+
+	/*
 	 * Fill a quote for `consist` on single or double track. `loads` lists,
 	 * in the order of consist.parts, [supply a month, extra income per unit].
 	 * `shape` may hold path_tiles (real track length), platform_tiles,
@@ -273,8 +290,9 @@ TrainModel <- {
 	 * was observed at the station rather than estimated for the place.
 	 * Returns the scored quote, or null when the design does not work.
 	 */
-	function price(q, consist, single, loads, shape) {
+	function price(q, consist, single, loads, shape, frame = null) {
 		if (!consist.ok || consist.total_capacity <= 0) return null;
+		if (frame == null) frame = frameFor(shape);
 		local path = ("path_tiles" in shape) ? shape.path_tiles : q.distance;
 		local load_days = q.two_way ? 8 : 4;
 		local cruise_days = runDays(consist, path) * consist.wear / 100;
@@ -290,12 +308,23 @@ TrainModel <- {
 		}
 		if (supply < 1) supply = 1;
 
-		q.track_cost <- buildCost(consist.rail_type, q.cargo, q.distance, single);
-		q.build_cost = q.track_cost;
-		q.upkeep = upkeep(consist.rail_type, q.distance, single);
+		local free = "free" in shape;
+		local slot = consist.rail_type * 2 + (single ? 1 : 0);
+		local costs = frame.costs;
+		local row;
+		if (slot in costs) {
+			row = costs[slot];
+		} else {
+			local yearly = upkeep(consist.rail_type, q.distance, single);
+			row = [buildCost(consist.rail_type, q.cargo, q.distance, single), yearly, free ? 0 : purse(yearly)];
+			costs[slot] <- row;
+		}
+		q.track_cost <- row[0];
+		q.build_cost = row[0];
+		q.upkeep = row[1];
 		q.build_days = buildDays(q.distance, single);
 		/* What a feeder brings has to be carried on: count the trains that takes on the fed line. */
-		if (q.transit_extra > 0 && !("free" in shape)) {
+		if (q.transit_extra > 0 && !free) {
 			local onward_trip = 2 * q.transit_extra + 8;
 			q.build_cost += consist.price * (supply * 12 * steady / 255) / Util.greater(1, seats * 365 / onward_trip);
 		}
@@ -307,10 +336,9 @@ TrainModel <- {
 			local throat = (runDays(consist, platform + 7) + 2) * 10 / 7;
 			fleet_max = Util.greater(1, round_trip / throat);
 		}
-		local slots = Rules.slotsLeft(AIVehicle.VT_RAIL) + (("own_trains" in shape) ? shape.own_trains : 0);
-		if (fleet_max > slots) fleet_max = slots;
-		if (!("free" in shape)) {
-			local affordable = (purse(q.upkeep) - q.build_cost) / consist.price;
+		if (fleet_max > frame.slots) fleet_max = frame.slots;
+		if (!free) {
+			local affordable = (row[2] - q.build_cost) / consist.price;
 			if (fleet_max > affordable) fleet_max = affordable;
 		}
 		if (fleet_max < 1) return null;
@@ -373,7 +401,12 @@ TrainModel <- {
 		Econ.score(q);
 		/* Track is money gone for good: a line must earn it back within a few years, whatever else is scarce. */
 		if (q.roi < MIN_ROI && q.value > 0) q.value = 0;
-		else if (Econ.goal == Econ.GOAL_CAPITAL && q.value > 0) q.value = (q.value * sizeBonus(q.income)).tointeger();
+		else if (Econ.goal == Econ.GOAL_CAPITAL && q.value > 0) {
+			/* sizeBonus(), with the company's wealth read once per quote */
+			local wealth = frame.wealth;
+			local bonus = (wealth <= 0 || q.income <= 0) ? 1.0 : pow(q.income / 100000.0, 0.5 * wealth);
+			q.value = (q.value * bonus).tointeger();
+		}
 		return q;
 	}
 
@@ -452,6 +485,12 @@ TrainModel <- {
 		local share = ("measured" in hints) ? 100 : town_share;
 
 		local thrifty = forced == null && Econ.goal == Econ.GOAL_CAPITAL;
+		/* Every design starts from the same blank quote and is priced against the same money. */
+		local proto = Econ.blank("rail", cargo, distance, supply, two_way);
+		if (context != null) {
+			foreach (field, value in context) proto[field] <- value;
+		}
+		local frame = frameFor(hints);
 		local winner = null;
 		local top_value = 0;
 		local top_merit = 0;
@@ -492,13 +531,10 @@ TrainModel <- {
 						if (forced != null && forced != single) continue;
 						/* Double track only pays once a lone train cannot take the supply. */
 						if (forced == null && !single && trains < 12) continue;
-						local q = Econ.blank("rail", cargo, distance, supply, two_way);
-						if (context != null) {
-							foreach (field, value in context) q[field] <- value;
-						}
+						local q = clone proto;
 						local loads = [];
 						foreach (index, part in consist.parts) loads.append([supplyOf(set, part.cargo), index == 0 ? q.cascade : 0]);
-						if (price(q, consist, single, loads, hints) == null) continue;
+						if (price(q, consist, single, loads, hints, frame) == null) continue;
 						if (loads.len() > 1) q.loads <- loads;
 						/* While money is short a second track has to earn its place clearly. */
 						local merit = (single || !thrifty) ? q.value : q.value * 85 / 100;
