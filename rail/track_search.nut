@@ -450,9 +450,13 @@ class TrackSearch {
 		}
 	}
 
-	/* The guide's worth of a tile it does not hold: finish the rings, then anything missing is far off. */
+	/* The guide's worth of a tile it does not hold yet: work out more rings; a tile in none of them is far off. */
 	function offGuide(tile) {
-		if (guide_ring < GUIDE_RINGS) growGuide(GUIDE_RINGS);
+		/* One ring at a time, and no further than the tile asked about: a ring is as long as the whole track. */
+		while (guide_ring < GUIDE_RINGS) {
+			growGuide(guide_ring + 1);
+			if (tile in guide) return guide[tile];
+		}
 		return (tile in guide) ? guide[tile] : GUIDE_STEP * (GUIDE_RINGS + 1);
 	}
 
