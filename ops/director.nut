@@ -11,6 +11,14 @@ Director <- {
 	loan_before = null,     /* loan when the previous round started */
 	dirty = null,           /* "node:cargo" touched by a build in this round */
 	built_lines = 0,
+	walk = null,            /* this round's survey, while it still has sources to look at */
+	/*
+	 * A company without lines starts building once its survey has run this
+	 * many days; the rest of the survey is done while the first lines fill up.
+	 * In 24 opening surveys the three best plans were all known by day 18,
+	 * and the surveys went on to day 25 on average.
+	 */
+	OPENING_DAYS = 18,
 
 	function setup() {
 		dirty = {};
@@ -143,8 +151,17 @@ Director <- {
 		local until = AIDate.GetCurrentDate() + days;
 		while (AIDate.GetCurrentDate() < until) {
 			Duty.pulse();
-			AIController.Sleep(30);
+			/* Waiting is the time to think: a survey that was left unfinished goes on here. */
+			if (walk != null) surveyOn();
+			else AIController.Sleep(30);
 		}
+	}
+
+	/* Let the unfinished survey look at one more source. Planning is done in test mode. */
+	function surveyOn() {
+		local test = AITestMode();
+		local found = resume walk;
+		if (found == null || found >= 400) walk = null;
 	}
 
 	/* ---- building ---- */
@@ -237,7 +254,13 @@ Director <- {
 		local reserve = 0;
 		local settle_date = started;
 		local successes = 0;
-		while (Planner.peek() != null) {
+		while (true) {
+			/* Out of plans while the survey has more to look at: let it look. */
+			while (Planner.peek() == null && walk != null) {
+				surveyOn();
+				Duty.pulse();
+			}
+			if (Planner.peek() == null) break;
 			local plan = Planner.pop();
 			if (plan.mode != "air") Duty.pulse();
 			if (!gate(plan)) continue;
@@ -287,14 +310,22 @@ Director <- {
 	function gather(patience) {
 		local test = AITestMode();
 		local started = AIDate.GetCurrentDate();
-		local walk = Planner.survey();
+		local opening = Lines.all.len() == 0;
+		walk = Planner.survey();
 		while (true) {
 			local found = resume walk;
-			if (found == null) break;
+			if (found == null) {
+				walk = null;
+				break;
+			}
 			Duty.pulse();
-			if (found >= 400) break;
 			local spent = AIDate.GetCurrentDate() - started;
-			if (spent > patience && found > 0 && Bank.reach() > Bank.priced(100000)) break;
+			if (found >= 400 || (spent > patience && found > 0 && Bank.reach() > Bank.priced(100000))) {
+				walk = null;
+				break;
+			}
+			/* The opening: build with what is known and keep the survey for later (see idle()). */
+			if (opening && found > 0 && spent >= OPENING_DAYS) break;
 		}
 		local limit = AIDate.GetCurrentDate() + 90;
 		foreach (line in Util.valuesOf(Lines.all)) {
@@ -327,6 +358,7 @@ Director <- {
 
 		local deadline = AIDate.GetCurrentDate() + Util.greater(365, 2 * search_days);
 		local built = buildPhase(deadline, search_days);
+		walk = null;
 		Planner.clear();
 		return built;
 	}
