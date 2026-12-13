@@ -30,6 +30,8 @@ Bank <- {
 	FLOAT = 10000,       /* cash kept when repaying */
 	scale = 1.0,         /* price level against the start of the game (inflation) */
 	me = null,
+	year_net = 0,        /* yearNet() as worked out on year_net_date */
+	year_net_date = -1,
 
 	function setup() {
 		me = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
@@ -67,9 +69,18 @@ Bank <- {
 		return AICompany.GetQuarterlyIncome(me, quarter) + AICompany.GetQuarterlyExpenses(me, quarter);
 	}
 
+	/*
+	 * The result of the last four finished quarters. The game only moves those
+	 * figures on when a month ends, so one reading a day is enough; route
+	 * appraisal asks many thousands of times in a survey.
+	 */
 	function yearNet() {
+		local today = AIDate.GetCurrentDate();
+		if (today == year_net_date) return year_net;
 		local total = 0;
 		for (local q = 1; q <= 4; q++) total += quarterNet(q);
+		year_net = total;
+		year_net_date = today;
 		return total;
 	}
 
