@@ -718,28 +718,48 @@ class TrackSearch {
 	 * crossing, and to the first one behind the next such thing, no more.
 	 */
 	function addBridges(spans, cur, heading, facts) {
+		/*
+		 * Second only to run() in what it costs: most scans meet something to
+		 * cross and then go on to the longest bridge without finding a landing.
+		 * So this loop, too, keeps what it needs in locals and looks tiles up
+		 * in place.
+		 */
 		local offset = Grid.step[heading];
-		local level = facts >> 16;
+		local info = this.info;
+		local barred = this.barred != null ? this.barred : {};
+		local longest = max_bridge;
+		local kind_bits = 15;
+		local off_map = 8;
+		local level_shift = 16;
+		local too_steep = STEEP;
+		local no_scan = 12;         /* with nothing to cross this near, no bridge starts here */
+		local level = facts >> level_shift;
+		local low = level - 1;      /* a landing lies between these levels... */
+		local high = level + 1;
+		local deep = level - 2;     /* ...and ground this low is worth crossing */
 		local obstacles = 0;
 		local served = 0;
 		local offered = 0;
-		for (local n = 2; n <= max_bridge; n++) {
-			local below = cur + (n - 1) * offset;
-			if (barred != null && (below in barred)) return;
-			local under = look(below);
-			if ((under & 8) != 0) return;
-			if ((under & 15) > STEEP || (under >> 16) <= level - 2) obstacles++;
-			if (obstacles == 0) {
-				if (n > 12) return;
+		local below = cur;
+		for (local n = 2; n <= longest; n++) {
+			below += offset;
+			if (below in barred) return;
+			local under = (below in info) ? info[below] : classify(below);
+			if (under & off_map) return;
+			if ((under & kind_bits) > too_steep || (under >> level_shift) <= deep) obstacles++;
+			if (!obstacles) {
+				if (n > no_scan) return;
 				continue;
 			}
 			if (obstacles == served) continue;
-			local end = cur + n * offset;
-			local landing = look(end);
-			if ((landing & 15) > STEEP || abs((landing >> 16) - level) > 1) continue;
+			local end = below + offset;
+			local landing = (end in info) ? info[end] : classify(end);
+			if ((landing & kind_bits) > too_steep) continue;
+			local landing_level = landing >> level_shift;
+			if (landing_level < low || landing_level > high) continue;
 			local cost = bridgeCost(cur, end, n, heading);
 			if (cost < 0) continue;
-			spans.append([end, cost, landing >> 16, false]);
+			spans.append([end, cost, landing_level, false]);
 			served = obstacles;
 			if (++offered == 2) return;
 		}
