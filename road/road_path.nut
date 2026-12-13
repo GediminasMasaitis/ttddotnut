@@ -33,6 +33,7 @@ class RoadSearch {
 	tiles = null;              /* node -> tile */
 	parents = null;            /* node -> node it was reached from */
 	costs = null;              /* node -> cost from the start */
+	arrive = null;             /* node -> the heading it was reached with, +4 by a bridge or tunnel, +8 on sloped ground; -1 for the start */
 	queue = null;
 	cheapest = null;           /* tile -> lowest cost queued so far */
 	goal = -1;
@@ -41,13 +42,20 @@ class RoadSearch {
 		barred = {};
 	}
 
-	/* The tiles from `start` to `goal_tile` in driving order, or null. */
+	/*
+	 * The tiles from `start` to `goal_tile` in driving order, or null. As in
+	 * the track search, the loop is written flat and keeps what it uses in
+	 * locals: a call for every tile and every neighbour cost a third of the
+	 * search. A node also remembers how it was reached, which the pricing of
+	 * the steps out of it would otherwise have to work out again.
+	 */
 	function run(start, goal_tile) {
 		local test = AITestMode();
 		goal = goal_tile;
 		tiles = [start];
 		parents = [-1];
 		costs = [0];
+		arrive = [-1];
 		cheapest = {};
 		queue = AIPriorityQueue();
 		queue.Insert(0, 0);
@@ -56,19 +64,132 @@ class RoadSearch {
 		foreach (tile, _ in barred) closed[tile] <- true;
 		if (start in closed) delete closed[start];
 
-		while (!queue.IsEmpty()) {
+		local queue = this.queue;
+		local tiles = this.tiles;
+		local parents = this.parents;
+		local costs = this.costs;
+		local arrive = this.arrive;
+		local cheapest = this.cheapest;
+		local goal = goal_tile;
+		local budget = this.budget;
+		local pull = this.pull;
+		local may_build = this.may_build;
+		local step = Grid.step;
+		local road_api = AIRoad;
+		local tile_api = AITile;
+		local map_api = AIMap;
+		local rail_api = AIRail;
+		local bridge_api = AIBridge;
+		local tunnel_api = AITunnel;
+		local error_api = AIError;
+		local flat = AITile.SLOPE_FLAT;
+		local already = AIError.ERR_ALREADY_BUILT;
+		local c_road = ROAD;
+		local c_fresh = FRESH;
+		local c_turn = TURN;
+		local c_slope = SLOPE;
+		local c_trees = TREES;
+		local c_station = STATION;
+		local none = -1;
+		local zero = 0;
+		local heading_bits = 3;
+		local leap_bit = 4;
+		local slope_bit = 8;
+		local pulse_mask = 127;
+		local count = 0;
+
+		while (true) {
 			local node = queue.Pop();
+			if (node == null) break;
 			local tile = tiles[node];
 			if (tile in closed) continue;
 			closed[tile] <- true;
 			if (tile == goal) {
-				local path = trace(node);
-				return path;
+				expanded = count;
+				return trace(node);
 			}
-			if (++expanded > budget) return null;
-			if ((expanded & 127) == 0) Duty.pulse();
-			expand(node, tile, closed);
+			if (++count > budget) {
+				expanded = count;
+				return null;
+			}
+			if ((count & pulse_mask) == zero) {
+				expanded = count;
+				Duty.pulse();
+			}
+
+			local code = arrive[node];
+			local spent = costs[node];
+			local from = none;
+			local came = none;
+			local leapt = false;
+			local sloped = false;
+			if (code != none) {
+				from = tiles[parents[node]];
+				came = code & heading_bits;
+				leapt = (code & leap_bit) != zero;
+				sloped = (code & slope_bit) != zero;
+			}
+
+			/* On the end of a bridge or tunnel the only ways on are across it or straight off it. */
+			local far = none;
+			if (bridge_api.IsBridgeTile(tile)) far = bridge_api.GetOtherBridgeEnd(tile);
+			else if (tunnel_api.IsTunnelTile(tile)) far = tunnel_api.GetOtherTunnelEnd(tile);
+			if (far != none) {
+				if (!map_api.IsValidTile(far) || !tile_api.HasTransportType(tile, tile_api.TRANSPORT_ROAD)) far = none;
+			}
+			if (far != none) {
+				if (far != from && !(far in closed)) offer(far, node, spent + ROAD * map_api.DistanceManhattan(tile, far), Grid.headingTo(tile, far) | leap_bit);
+				if (from != none && !leapt) continue;
+			}
+
+			/*
+			 * Whether the path drove onto this tile and the tile slopes: only then
+			 * does the game have a say about new road meeting the old there. Found
+			 * out for the first neighbour that needs new road.
+			 */
+			local bend = null;
+			foreach (heading, offset in step) {
+				if (leapt && heading != came) continue;
+				local next = tile + offset;
+				if (next in closed) continue;
+				local cost;
+				if (road_api.AreRoadTilesConnected(tile, next)) {
+					cost = c_road;
+					if (next != goal && tile_api.IsStationTile(next)) cost += c_station;
+				} else {
+					if (!may_build) continue;
+					if (bend == null) bend = from != none && !leapt && sloped;
+					/* May a new piece of road join the two tiles? Never by a new level crossing: trains and lorries do not mix. */
+					local fits;
+					if (rail_api.IsRailTile(next)) fits = false;
+					else if (bend && road_api.CanBuildConnectedRoadPartsHere(tile, from, next) == zero) fits = false;
+					else if (road_api.BuildRoad(tile, next)) fits = true;
+					else fits = error_api.GetLastError() == already;
+					if (!fits) {
+						if (heading == came && !leapt) leap(node, tile, heading, next, spent, closed);
+						continue;
+					}
+					cost = c_fresh;
+					if (tile_api.HasTreeOnTile(next)) cost += c_trees;
+				}
+				if (came != none && heading != came) cost += c_turn;
+				local reached = heading;
+				if (tile_api.GetSlope(next) != flat) {
+					cost += c_slope;
+					reached = heading | slope_bit;
+				}
+				cost += spent;
+				if (next in cheapest && cheapest[next] <= cost) continue;
+				cheapest[next] <- cost;
+				local id = tiles.len();
+				tiles.append(next);
+				parents.append(node);
+				costs.append(cost);
+				arrive.append(reached);
+				queue.Insert(id, cost + pull * map_api.DistanceManhattan(next, goal));
+			}
 		}
+		expanded = count;
 		return null;
 	}
 
@@ -82,80 +203,16 @@ class RoadSearch {
 		return path;
 	}
 
-	function offer(tile, via, cost) {
+	/* Queue the far end of a bridge or tunnel; run() queues the steps to neighbours itself. */
+	function offer(tile, via, cost, reached) {
 		if (tile in cheapest && cheapest[tile] <= cost) return;
 		cheapest[tile] <- cost;
 		local node = tiles.len();
 		tiles.append(tile);
 		parents.append(via);
 		costs.append(cost);
+		arrive.append(reached);
 		queue.Insert(node, cost + pull * AIMap.DistanceManhattan(tile, goal));
-	}
-
-	function expand(node, tile, closed) {
-		local via = parents[node];
-		local from = via == -1 ? -1 : tiles[via];
-		local came = from == -1 ? -1 : Grid.headingTo(from, tile);
-		local leapt = from != -1 && AIMap.DistanceManhattan(from, tile) > 1;
-		local spent = costs[node];
-
-		/* On the end of a bridge or tunnel the only ways on are across it or straight off it. */
-		local far = farEnd(tile);
-		if (far != -1) {
-			if (far != from && !(far in closed)) offer(far, node, spent + ROAD * AIMap.DistanceManhattan(tile, far));
-			if (from != -1 && !leapt) return;
-		}
-
-		/* What does not change from one neighbour to the next is looked up once. */
-		local step = Grid.step;
-		local goal = this.goal;
-		local may_build = this.may_build;
-		local bend_matters = null;      /* see canLay(); found out for the first neighbour that needs new road */
-		for (local heading = 0; heading < 4; heading++) {
-			if (leapt && heading != came) continue;
-			local next = tile + step[heading];
-			if (next in closed) continue;
-			local cost;
-			if (AIRoad.AreRoadTilesConnected(tile, next)) {
-				cost = ROAD;
-				if (next != goal && AITile.IsStationTile(next)) cost += STATION;
-			} else {
-				if (!may_build) continue;
-				if (bend_matters == null) bend_matters = from != -1 && !leapt && AITile.GetSlope(tile) != AITile.SLOPE_FLAT;
-				if (!canLay(tile, from, next, bend_matters)) {
-					if (heading == came && !leapt) leap(node, tile, heading, next, spent, closed);
-					continue;
-				}
-				cost = FRESH;
-				if (AITile.HasTreeOnTile(next)) cost += TREES;
-			}
-			if (came != -1 && heading != came) cost += TURN;
-			if (AITile.GetSlope(next) != AITile.SLOPE_FLAT) cost += SLOPE;
-			offer(next, node, spent + cost);
-		}
-	}
-
-	/* The other end when `tile` is the end of a road bridge or tunnel, else -1. */
-	function farEnd(tile) {
-		local far = -1;
-		if (AIBridge.IsBridgeTile(tile)) far = AIBridge.GetOtherBridgeEnd(tile);
-		else if (AITunnel.IsTunnelTile(tile)) far = AITunnel.GetOtherTunnelEnd(tile);
-		else return -1;
-		if (!AIMap.IsValidTile(far) || !AITile.HasTransportType(tile, AITile.TRANSPORT_ROAD)) return -1;
-		return far;
-	}
-
-	/*
-	 * May a new piece of road join `tile` and `next`, given the path came from
-	 * `from`? `bend_matters` tells that the path drove onto `tile` and `tile`
-	 * slopes: only then does the game have a say about the pieces meeting there.
-	 */
-	function canLay(tile, from, next, bend_matters) {
-		/* Never a new level crossing: trains and lorries do not mix. */
-		if (AIRail.IsRailTile(next)) return false;
-		if (bend_matters && AIRoad.CanBuildConnectedRoadPartsHere(tile, from, next) == 0) return false;
-		if (AIRoad.BuildRoad(tile, next)) return true;
-		return AIError.GetLastError() == AIError.ERR_ALREADY_BUILT;
 	}
 
 	/* The way straight on is shut: see whether a bridge or a tunnel gets across. */
@@ -170,7 +227,7 @@ class RoadSearch {
 			rate = TUNNEL;
 		}
 		if (landing == -1 || landing in closed || landing == goal) return;
-		offer(landing, node, spent + SPAN_FIXED + rate * AIMap.DistanceManhattan(tile, landing));
+		offer(landing, node, spent + SPAN_FIXED + rate * AIMap.DistanceManhattan(tile, landing), heading | 4);
 	}
 
 	function bridgeLanding(tile, heading) {
