@@ -15,6 +15,9 @@ class RailTrack {
 	depots = null;         /* side depots, each [depot tile, track tile, tile before, tile after] */
 	climbs = null;         /* train length -> steepest climb, worked out when asked */
 	patience = 0;          /* waits left for trains in the way during one remove() or convertTo() */
+	span_at = null;        /* index -> a bridge or tunnel leads from this tile to the next */
+	plain_at = null;       /* index -> the tile carries a rail piece of this track */
+	straight_at = null;    /* index -> the track runs straight across the tile */
 
 	constructor(tile_list, head_tile, tail_tile, is_one_way) {
 		tiles = tile_list;
@@ -23,6 +26,34 @@ class RailTrack {
 		one_way = is_one_way;
 		depots = [];
 		climbs = {};
+		shape();
+	}
+
+	/*
+	 * Work out once what the shape questions below are asked over and over:
+	 * building, signalling and guiding a second track along this one ask them
+	 * of every tile, several times each. The tile list never changes after
+	 * this, except that remove() empties it.
+	 */
+	function shape() {
+		local list = tiles;
+		local count = list.len();
+		span_at = array(count, false);
+		plain_at = array(count, true);
+		straight_at = array(count, false);
+		local prev = head;
+		local was_span = false;
+		local last = count - 1;
+		for (local index = 0; index < count; index++) {
+			local tile = list[index];
+			local next = index < last ? list[index + 1] : tail;
+			local span = index < last && AIMap.DistanceManhattan(tile, next) > 1;
+			span_at[index] = span;
+			plain_at[index] = !span && !was_span;
+			straight_at[index] = tile - prev == next - tile;
+			prev = tile;
+			was_span = span;
+		}
 	}
 
 	/* ---- shape ---- */
@@ -37,17 +68,16 @@ class RailTrack {
 
 	/* Does a bridge or tunnel lead from this tile to the next one in the list? */
 	function spanStarts(index) {
-		return index + 1 < tiles.len() && AIMap.DistanceManhattan(tiles[index], tiles[index + 1]) > 1;
+		return index < span_at.len() && span_at[index];
 	}
 
 	/* A tile that carries a rail piece of this track (bridge and tunnel ends do not). */
 	function isPlain(index) {
-		return !spanStarts(index) && !(index > 0 && spanStarts(index - 1));
+		return plain_at[index];
 	}
 
 	function isStraight(index) {
-		local tile = tiles[index];
-		return tile - before(index) == after(index) - tile;
+		return straight_at[index];
 	}
 
 	/*
@@ -113,12 +143,35 @@ class RailTrack {
 		local count = levels.len();
 		local window = Util.greater(1, train_tiles);
 		local worst = 0;
+		local two_way = !one_way;
+		/* How far along the track each tile lies. */
+		local place = array(count, 0);
+		for (local index = 1; index < count; index++) place[index] = place[index - 1] + AIMap.DistanceManhattan(tiles[index - 1], tiles[index]);
+		/*
+		 * The tiles under the train behind `front` form a window that only moves
+		 * forward. Of those, `lows` keeps the ones that may still be the lowest
+		 * (levels rising towards the end of the list) and `highs` those that may
+		 * still be the highest, so the lowest and highest of the window sit at
+		 * the head: every tile is looked at once, not once per tile of train.
+		 */
+		local lows = [];
+		local low_head = 0;
+		local highs = [];
+		local high_head = 0;
 		for (local front = 1; front < count; front++) {
-			local reach = 0;
-			for (local back = front - 1; back >= 0 && reach < window; back--) {
-				reach += AIMap.DistanceManhattan(tiles[back], tiles[back + 1]);
-				local gain = levels[front] - levels[back];
-				if (!one_way && gain < 0) gain = -gain;
+			local back = front - 1;
+			local level = levels[back];
+			local limit = place[front] - window;
+			while (lows.len() > low_head && levels[lows.top()] >= level) lows.pop();
+			lows.append(back);
+			while (place[lows[low_head] + 1] <= limit) low_head++;
+			local gain = levels[front] - levels[lows[low_head]];
+			if (gain > worst) worst = gain;
+			if (two_way) {
+				while (highs.len() > high_head && levels[highs.top()] <= level) highs.pop();
+				highs.append(back);
+				while (place[highs[high_head] + 1] <= limit) high_head++;
+				gain = levels[highs[high_head]] - levels[front];
 				if (gain > worst) worst = gain;
 			}
 		}
@@ -240,7 +293,10 @@ class RailTrack {
 				if (!removePiece(index)) clean = false;
 			}
 		}
-		if (clean) tiles = [];
+		if (clean) {
+			tiles = [];
+			shape();
+		}
 		return clean;
 	}
 
