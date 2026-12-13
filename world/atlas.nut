@@ -14,6 +14,7 @@ Atlas <- {
 	sampled_month = -1,
 	bans = null,           /* Memo of failed sites and pairs */
 	shy = null,            /* Memo: node keys whose search found nothing */
+	nodes = null,          /* node key -> its Node, made once (a Node never changes) */
 
 	function setup() {
 		type_makes = {};
@@ -22,11 +23,15 @@ Atlas <- {
 		history = {};
 		bans = Memo();
 		shy = Memo();
+		nodes = {};
 	}
 
 	function node(key) {
+		if (key in nodes) return nodes[key];
 		local id = key.slice(1).tointeger();
-		return Node(key[0] == 'T' ? Node.TOWN : Node.INDUSTRY, id);
+		local made = Node(key[0] == 'T' ? Node.TOWN : Node.INDUSTRY, id);
+		nodes[key] <- made;
+		return made;
 	}
 
 	function town(id) { return Node(Node.TOWN, id); }

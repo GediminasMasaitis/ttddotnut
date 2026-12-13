@@ -163,12 +163,24 @@ Airports <- {
 		return landings * 2 <= 365.0 / kinds[own].span;
 	}
 
-	/* An airport of ours at the place (given by its node tile) that can take another line, or -1. */
-	function shareAt(place, type, cargo) {
+	/*
+	 * The airports our lines have at the place (given by its node tile), in
+	 * the order shareAt() tries them; one that two lines use is listed twice.
+	 */
+	function airportsAt(place) {
+		local out = [];
 		foreach (line in Lines.ofMode("air")) {
 			if (line.state >= Line.ENDING) continue;
-			if (line.src_key != null && Atlas.node(line.src_key).tile() == place && sharable(line.src_station, type, cargo)) return line.src_station;
-			if (line.dst_key != null && Atlas.node(line.dst_key).tile() == place && sharable(line.dst_station, type, cargo)) return line.dst_station;
+			if (line.src_key != null && Atlas.node(line.src_key).tile() == place) out.append(line.src_station);
+			if (line.dst_key != null && Atlas.node(line.dst_key).tile() == place) out.append(line.dst_station);
+		}
+		return out;
+	}
+
+	/* An airport of ours at the place (given by its node tile) that can take another line, or -1. */
+	function shareAt(place, type, cargo) {
+		foreach (station in airportsAt(place)) {
+			if (sharable(station, type, cargo)) return station;
 		}
 		return -1;
 	}
@@ -270,10 +282,21 @@ Airports <- {
 	/* Types on offer that the place can take: a free slot, or an own airport with room. */
 	function typesAt(place, cargo) {
 		local out = [];
+		local own = null;      /* our airports at the place: the same for every type, so listed once, when first needed */
 		foreach (type in order) {
 			if (!AIAirport.IsValidAirportType(type)) continue;
 			if (level_bans.has(place + ":" + type)) continue;
-			if (slotAt(place, type) || shareAt(place, type, cargo) != -1) out.append(type);
+			if (slotAt(place, type)) {
+				out.append(type);
+				continue;
+			}
+			if (own == null) own = airportsAt(place);
+			foreach (station in own) {
+				if (sharable(station, type, cargo)) {
+					out.append(type);
+					break;
+				}
+			}
 		}
 		return out;
 	}
