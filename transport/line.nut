@@ -4,7 +4,9 @@
  * station to a destination station. Every mode derives its own line class
  * from Line. The planner only ever talks to this interface.
  *
- * Lines - the registry of all lines, with the lookups the planner needs.
+ * Lines - the registry of all lines, with the lookups the planner needs. The
+ *         lookups by node, station and mode go through an index, because the
+ *         survey asks them tens of thousands of times.
  *
  * A "feeder" unloads at the source station of another line (its `feeds` id)
  * instead of at an accepting place; the cargo travels on with that line.
@@ -318,6 +320,7 @@ class Line {
 	function nodeClosed(key) {
 		if (src_key == key && Lines.feedersInto(src_station).len() > 0) {
 			src_key = null;
+			Lines.reindex();
 			touch();
 			return;
 		}
@@ -356,10 +359,59 @@ Lines <- {
 	all = null,            /* id -> Line */
 	by_group = null,       /* vehicle group -> Line */
 	next_id = 1,
+	/*
+	 * The index: which lines touch a node, a station, a mode. Null while it
+	 * has to be made again. Within an entry the lines keep the order of `all`.
+	 * It only depends on which lines exist and on their src_key, dst_key,
+	 * src_station, dst_station and mode; whoever changes one of those on an
+	 * enrolled line calls reindex(). What else a lookup asks (state, cargo,
+	 * direction) is checked on the few lines of an entry when it is asked.
+	 */
+	by_node = null,        /* node key -> lines with that key at either end */
+	by_station = null,     /* station -> lines with that station at either end */
+	by_mode = null,        /* mode key -> lines */
 
 	function setup() {
 		all = {};
 		by_group = {};
+		by_node = null;
+	}
+
+	/* Have the index made again before its next use. */
+	function reindex() {
+		by_node = null;
+	}
+
+	function makeIndex() {
+		local nodes = {};
+		local stations = {};
+		local modes = {};
+		foreach (line in all) {
+			local key = line.src_key;
+			if (key != null) {
+				if (key in nodes) nodes[key].append(line);
+				else nodes[key] <- [line];
+			}
+			local other = line.dst_key;
+			if (other != null && other != key) {
+				if (other in nodes) nodes[other].append(line);
+				else nodes[other] <- [line];
+			}
+			local station = line.src_station;
+			if (station in stations) stations[station].append(line);
+			else stations[station] <- [line];
+			local far = line.dst_station;
+			if (far != station) {
+				if (far in stations) stations[far].append(line);
+				else stations[far] <- [line];
+			}
+			local mode = line.mode;
+			if (mode in modes) modes[mode].append(line);
+			else modes[mode] <- [line];
+		}
+		by_node = nodes;
+		by_station = stations;
+		by_mode = modes;
 	}
 
 	/* Give a new line its id and vehicle group and file it. */
@@ -375,6 +427,7 @@ Lines <- {
 		}
 		all[line.id] <- line;
 		by_group[line.group] <- line;
+		by_node = null;
 		touchAll();
 		return line;
 	}
@@ -382,6 +435,7 @@ Lines <- {
 	function forget(line) {
 		if (line.id in all) delete all[line.id];
 		if (line.group in by_group) delete by_group[line.group];
+		by_node = null;
 		touchAll();
 	}
 
@@ -399,17 +453,23 @@ Lines <- {
 	}
 
 	function ofMode(mode) {
-		local out = [];
-		foreach (line in all) {
-			if (line.mode == mode) out.append(line);
-		}
-		return out;
+		if (by_node == null) makeIndex();
+		return (mode in by_mode) ? clone by_mode[mode] : [];
 	}
 
 	/* Lines that pick up `cargo` at the node `key`. */
 	function loadingAt(key, cargo) {
+		if (by_node == null) makeIndex();
 		local out = [];
-		foreach (line in all) {
+		/* A line without a node at an end answers to no key; asked about "no key", every line has to be looked at. */
+		if (key == null) {
+			foreach (line in all) {
+				if (line.loadsAt(key, cargo)) out.append(line);
+			}
+			return out;
+		}
+		if (!(key in by_node)) return out;
+		foreach (line in by_node[key]) {
 			if (line.loadsAt(key, cargo)) out.append(line);
 		}
 		return out;
@@ -417,16 +477,26 @@ Lines <- {
 
 	/* Lines that deliver into the node `key`. */
 	function deliveringTo(key) {
+		if (by_node == null) makeIndex();
 		local out = [];
-		foreach (line in all) {
+		if (key == null) {
+			foreach (line in all) {
+				if (line.state < 2 && line.dst_key == key && line.feeds == -1) out.append(line);
+			}
+			return out;
+		}
+		if (!(key in by_node)) return out;
+		foreach (line in by_node[key]) {
 			if (line.state < 2 && line.dst_key == key && line.feeds == -1) out.append(line);
 		}
 		return out;
 	}
 
 	function loadingAtStation(station, cargo) {
+		if (by_node == null) makeIndex();
 		local out = [];
-		foreach (line in all) {
+		if (!(station in by_station)) return out;
+		foreach (line in by_station[station]) {
 			if (line.state >= 2 || !line.carries(cargo)) continue;
 			if (line.src_station == station || (line.two_way && line.dst_station == station)) out.append(line);
 		}
@@ -435,17 +505,21 @@ Lines <- {
 
 	/* Feeders that unload at a station. */
 	function feedersInto(station) {
+		if (by_node == null) makeIndex();
 		local out = [];
-		foreach (line in all) {
+		if (!(station in by_station)) return out;
+		foreach (line in by_station[station]) {
 			if (line.state < 2 && line.feeds != -1 && line.dst_station == station) out.append(line);
 		}
 		return out;
 	}
 
 	function usingStation(station) {
+		if (by_node == null) makeIndex();
 		local out = [];
-		foreach (line in all) {
-			if (line.state < 3 && (line.src_station == station || line.dst_station == station)) out.append(line);
+		if (!(station in by_station)) return out;
+		foreach (line in by_station[station]) {
+			if (line.state < 3) out.append(line);
 		}
 		return out;
 	}
@@ -473,5 +547,6 @@ Lines <- {
 			all[line.id] <- line;
 			by_group[line.group] <- line;
 		}
+		by_node = null;
 	}
 }
