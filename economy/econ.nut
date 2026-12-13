@@ -87,25 +87,37 @@ Econ <- {
 		local stock = 0.0;
 		local r = rating.tofloat();
 		local left = interval.tofloat();
-		local base = speedBonus(speed);
-		for (local i = 0; i < 5 && left > 0; i++) {
+		/* speedBonus(), in place */
+		local base = ((speed > 255 ? 255 : speed) - 85) / 4;
+		if (base < 0) base = 0;
+		/* The numbers of the usual case, in locals: a literal costs an instruction each time it is used. */
+		local zero = 0;
+		local rungs = 5;
+		local little = 100;
+		local lift = 40;
+		local pace = 0.8;
+		local two = 2;
+		local full = 255;
+		local month = 30;
+		local poor = 64;
+		for (local i = zero; i < rungs && left > zero; i++) {
 			local span = spans[i];
 			if (span > left) span = left;
 			/* The rating also moves with the cargo waiting: +40 up to 100 units, +30, +10, 0, -35, and -90 above 1500. */
 			local held = stock.tointeger();
 			local target = base + boosts[i];
-			if (held <= 100) target += 40;
+			if (held <= little) target += lift;
 			else if (held <= 300) target += 30;
 			else if (held <= 600) target += 10;
 			else if (held > 1500) target -= 90;
 			else if (held > 1000) target -= 35;
 			local before = r;
 			local gap = target - r;
-			local reachable = span * 0.8;
+			local reachable = span * pace;
 			if (abs(gap) <= reachable) r = target.tofloat();
-			else r += gap > 0 ? reachable : -reachable;
-			stock += span * (before + r) / 2 / 255 * monthly / 30;
-			if (target <= 64) {
+			else r += gap > zero ? reachable : -reachable;
+			stock += span * (before + r) / two / full * monthly / month;
+			if (target <= poor) {
 				if (stock >= 200) stock -= 3 * span;
 				else if (stock >= 100) stock -= 2 * span;
 				if (stock < 0) stock = 0;
