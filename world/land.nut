@@ -176,26 +176,49 @@ Land <- {
 		return seaRun(a, b) <= max_run || seaRun(b, a) <= max_run;
 	}
 
-	/* Largest height gain between samples taken every 8 tiles walking from a to b. */
+	/*
+	 * Largest height gain between samples taken every 8 tiles, and at b, on
+	 * the staircase walk from a to b (the one seaRun() takes tile by tile).
+	 *
+	 * That walk steps along the axis with more left to go, x when both have
+	 * the same. So it first runs straight along the longer axis for `lead`
+	 * steps and then takes the two axes in turn, the shorter one first; where
+	 * it is after any number of steps follows without walking there.
+	 */
 	function climb(a, b) {
-		local x = Grid.xOf(a);
-		local y = Grid.yOf(a);
-		local bx = Grid.xOf(b);
-		local by = Grid.yOf(b);
-		local last = AITile.GetMaxHeight(a);
+		local w = Grid.width;
+		local x = a % w;
+		local y = a / w;
+		local span_x = b % w - x;
+		local span_y = b / w - y;
+		local step_x = span_x > 0 ? 1 : -1;
+		local step_y = span_y > 0 ? 1 : -1;
+		if (span_x < 0) span_x = -span_x;
+		if (span_y < 0) span_y = -span_y;
+		local total = span_x + span_y;
 		local worst = 0;
-		local steps = 0;
-		while (x != bx || y != by) {
-			if (abs(bx - x) >= abs(by - y)) x += (bx > x) ? 1 : -1;
-			else y += (by > y) ? 1 : -1;
-			steps++;
-			if (steps % 8 == 0 || (x == bx && y == by)) {
-				local h = AITile.GetMaxHeight(Grid.at(x, y));
-				if (h - last > worst) worst = h - last;
-				last = h;
+		if (total == 0) return worst;
+		local along_x = span_x >= span_y;
+		local lead = along_x ? span_x - span_y + 1 : span_y - span_x;
+		local last = AITile.GetMaxHeight(a);
+		local steps = 8;
+		while (true) {
+			if (steps > total) steps = total;
+			local far = steps;      /* tiles gone along the longer axis */
+			local near = 0;         /* and along the shorter one */
+			if (steps > lead) {
+				local turns = steps - lead;
+				near = (turns + 1) / 2;
+				far = lead + turns / 2;
 			}
+			local h = along_x
+				? AITile.GetMaxHeight((y + step_y * near) * w + x + step_x * far)
+				: AITile.GetMaxHeight((y + step_y * far) * w + x + step_x * near);
+			if (h - last > worst) worst = h - last;
+			last = h;
+			if (steps == total) return worst;
+			steps += 8;
 		}
-		return worst;
 	}
 
 	/*
