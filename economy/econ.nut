@@ -167,9 +167,20 @@ Econ <- {
 			local missing = q.capacity - per_visit;
 			wait = missing > 0 && rated > 0 ? missing * 30 / rated : 0;
 		} else {
-			local pile = pileUp(q.supply, q.rating, q.speed, trip / fleet, q.mode == "water");
-			per_visit = pile[1];
-			wait = fillDays(q.supply, pile[0], q.rating, q.capacity - per_visit);
+			/*
+			 * A vehicle that fills up at once and leaves does not bring the
+			 * rating back to its best: look for the level it settles at.
+			 */
+			local start = q.rating;
+			for (local round = 0; round < 4; round++) {
+				local pile = pileUp(q.supply, start, q.speed, trip / fleet, q.mode == "water");
+				per_visit = pile[1];
+				wait = fillDays(q.supply, pile[0], q.rating, q.capacity - per_visit);
+				local next = pile[0] + (wait > q.load_days ? wait : q.load_days) * 4 / 5;
+				if (next > q.rating) next = q.rating;
+				if (next >= start - 2) break;
+				start = next;
+			}
 		}
 		if (wait < q.load_days) wait = q.load_days;
 		q.wait_days <- wait.tointeger();
