@@ -144,13 +144,6 @@ class Node {
 		return made / (ours + 1);
 	}
 
-	/* What the offer may grow into once the place is well served. */
-	function prospect(cargo, mode) {
-		local now = offer(cargo, mode);
-		if (kind == 1 && !isRaw() && !isProcessor()) return now;
-		return now * 3 / 2;
-	}
-
 	/* May another line of `mode` start picking this cargo up here? */
 	function open(cargo, mode) {
 		if (!alive()) return false;

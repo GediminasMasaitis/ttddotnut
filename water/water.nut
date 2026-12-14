@@ -78,7 +78,7 @@ Water <- {
 	/* The quote for the line as it is going to be built. */
 	function design(plan, link) {
 		local planned = plan.quote;
-		local supply = Util.greater(plan.supply, plan.src.prospect(plan.cargo, key)) * link.share / 100;
+		local supply = Util.greater(plan.supply, plan.src.offer(plan.cargo, key)) * link.share / 100;
 		local context = {
 			sail = link.sail,
 			pay_distance = plan.kind == "feeder" ? planned.pay_distance : link.distance

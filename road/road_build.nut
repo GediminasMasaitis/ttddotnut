@@ -136,15 +136,15 @@ RoadBuild <- {
 		return line;
 	}
 
-	/* What the place is expected to give once it is served; a feeder keeps to what its trunk has room for. */
+	/* What the place would give today; a feeder keeps to what its trunk has room for. */
 	function expectedSupply(plan) {
 		if (plan.kind == "feeder") return plan.supply;
-		local supply = plan.src.prospect(plan.cargo, "road");
-		if (plan.two_way) supply = Util.lesser(supply, plan.dst.prospect(plan.cargo, "road"));
+		local supply = plan.src.offer(plan.cargo, "road");
+		if (plan.two_way) supply = Util.lesser(supply, plan.dst.offer(plan.cargo, "road"));
 		return Util.greater(plan.supply, supply);
 	}
 
-	/* The plan's design, re-sized for where the stops really are and for the supply to come. */
+	/* The plan's design, re-sized for where the stops really are and for the supply it will find. */
 	function fitQuote(plan, load_tile, drop_tile) {
 		local q = clone plan.quote;
 		local planned = q.distance;

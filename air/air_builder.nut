@@ -141,9 +141,9 @@ AirBuilder <- {
 		return end.station != -1;
 	}
 
-	/* What the airport of an end can expect to collect a month once it is served. */
+	/* What the airport of an end can expect to collect a month, going by what the place makes today. */
 	function prospectAt(node, station, cargo) {
-		local amount = node.prospect(cargo, "air");
+		local amount = node.offer(cargo, "air");
 		if (!node.isTown() || !Cargos.isTownMade(cargo)) return amount;
 		return amount * Airports.catchShare(station, node.id, cargo) / 100;
 	}

@@ -20,16 +20,16 @@ RailBuild <- {
 		return list;
 	}
 
-	/* The monthly supply to design for: what the place should give once it is served well. */
+	/* The monthly supply to design for: what the place would give today, as the plan was ranked. */
 	function supplyOf(plan, replaced) {
-		local own = plan.src.prospect(plan.cargo, "rail");
+		local own = plan.src.offer(plan.cargo, "rail");
 		if (replaced.len() > 0) {
 			/* The place shares its output evenly among the lines loading there; the replaced ones hand theirs over. */
 			local sharers = Lines.loadingAt(plan.src.key, plan.cargo).len() + 1;
 			own = own * sharers / Util.greater(1, sharers - replaced.len());
 		}
 		if (plan.two_way) {
-			local theirs = plan.dst.prospect(plan.cargo, "rail");
+			local theirs = plan.dst.offer(plan.cargo, "rail");
 			own = (2 * own + Util.lesser(own, theirs)) / 3;
 		}
 		if (plan.kind == "feeder") own = Util.lesser(own, Util.greater(plan.supply, 50) * 3 / 2);
@@ -46,7 +46,7 @@ RailBuild <- {
 
 	function extrasOf(plan) {
 		local list = [];
-		foreach (extra in plan.extras) list.append({ cargo = extra.cargo, supply = extra.supply * 3 / 2 });
+		foreach (extra in plan.extras) list.append({ cargo = extra.cargo, supply = extra.supply });
 		return list;
 	}
 
