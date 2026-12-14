@@ -12,6 +12,7 @@
  *   reliability  of the engine, percent
  *   existing     the line is built: no budget limit on its fleet
  *   own_fleet    aircraft the line already has (they hold vehicle slots)
+ *   rated_speed  speed in the unit station ratings go by
  *   fills_both   aircraft wait for a full load at both ends, not only at the source
  */
 
@@ -181,7 +182,9 @@ AirModel <- {
 		q.price = fact.price;
 		q.running = fact.running;
 		q.reliability <- fact.reliability;
-		q.rating <- Econ.steadyRating(fact.speed);
+		/* For the rating the game counts an aircraft's speed in its old unit, 12.8 km/h. */
+		q.rated_speed <- fact.speed * Util.greater(1, Rules.read("vehicle.plane_speed", 4)) * 10 / 128;
+		q.rating <- Econ.steadyRating(q.rated_speed);
 		q.airport <- type;
 		q.span <- Airports.kinds[type].span * (("sharers" in hints) ? hints.sharers : 1);
 		q.flight <- ("flight" in hints) ? hints.flight : 1000;

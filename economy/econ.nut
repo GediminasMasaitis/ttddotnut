@@ -173,7 +173,7 @@ Econ <- {
 			 */
 			local start = q.rating;
 			for (local round = 0; round < 4; round++) {
-				local pile = pileUp(q.supply, start, q.speed, trip / fleet, q.mode == "water");
+				local pile = pileUp(q.supply, start, ("rated_speed" in q) ? q.rated_speed : q.speed, trip / fleet, q.mode == "water");
 				per_visit = pile[1];
 				wait = fillDays(q.supply, pile[0], q.rating, q.capacity - per_visit);
 				local next = pile[0] + (wait > q.load_days ? wait : q.load_days) * 4 / 5;
