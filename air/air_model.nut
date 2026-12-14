@@ -12,6 +12,7 @@
  *   reliability  of the engine, percent
  *   existing     the line is built: no budget limit on its fleet
  *   own_fleet    aircraft the line already has (they hold vehicle slots)
+ *   fills_both   aircraft wait for a full load at both ends, not only at the source
  */
 
 AirModel <- {
@@ -166,6 +167,7 @@ AirModel <- {
 		q.fleet_max = limit < 1 ? 1 : limit;
 		q.line_capacity <- 30 * q.capacity / q.span;
 		Econ.sizeSimple(q);
+		q.fills_both <- q.two_way;
 		if (q.two_way) fullBothWays(q);
 		return Econ.score(q);
 	}

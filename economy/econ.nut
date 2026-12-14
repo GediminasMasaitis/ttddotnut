@@ -189,7 +189,8 @@ Econ <- {
 	/* --- from trip income to yearly income and the figure of merit --- */
 
 	function score(q) {
-		local cycle = 2 * q.cruise_days + q.wait_days + q.load_days;
+		/* Where vehicles fill up at both ends they wait at both. */
+		local cycle = 2 * q.cruise_days + q.wait_days + (("fills_both" in q) && q.fills_both ? q.wait_days : q.load_days);
 		if (cycle < 1) cycle = 1;
 		local carried = ("total_capacity" in q) ? q.total_capacity : q.capacity;
 		local delivered = carried * q.fleet * 365 / cycle;
